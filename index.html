@@ -14,7 +14,7 @@
     through a meta tag; also serve the header
     "Content-Security-Policy: frame-ancestors 'none'" when your host allows it.
   -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com 'sha384-VKxepZaomNKJNup3F2N/9Zi5n5lB+X7KBwQ4zzL133hwN8av+rcUrQIV3FKriZEZ'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https://tile.openstreetmap.org https://tile.openstreetmap.de https://server.arcgisonline.com; connect-src 'self' https://jknraumaovbguwphixle.supabase.co wss://jknraumaovbguwphixle.supabase.co https://nominatim.openstreetmap.org; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com 'sha384-AP0IXjGD1zXgCBSzuE8t9SdLECozDnDG3GH04cozIBL+NhySfoz+BCQLQDRLS158'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https://tile.openstreetmap.org https://tile.openstreetmap.de https://server.arcgisonline.com; connect-src 'self' https://jknraumaovbguwphixle.supabase.co wss://jknraumaovbguwphixle.supabase.co https://nominatim.openstreetmap.org; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <!--
     CDN assets are pinned to exact versions and protected with Subresource
     Integrity (integrity + crossorigin="anonymous"). To upgrade a dependency,
@@ -784,6 +784,10 @@
       vectorSource.clear();
       const feature = wktToMapFeature(wkt);
       vectorSource.addFeature(feature);
+
+      // A stale zero map size (e.g. auto-plotting a share link while the
+      // app is still hidden) makes fit() compute a bogus resolution.
+      map.updateSize();
 
       map.getView().fit(feature.getGeometry().getExtent(), {
         padding: [50, 50, 50, 50],
