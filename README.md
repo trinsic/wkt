@@ -10,14 +10,49 @@ Supabase for auth + storage.
 ## Features
 
 - Draw polygons on an OpenStreetMap map, or paste WKT (`EPSG:4326`).
-- Antimeridian-safe: shapes crossing ±180° are unwrapped only for display;
-  stored WKT always keeps longitudes inside `[-180, 180]`.
+- Antimeridian-aware: shapes crossing ±180° plot correctly; WKT is stored
+  in the continuous frame it was drawn or pasted in (longitudes may run
+  past ±180, e.g. −185.3 ≡ 174.7°E).
 - Shared cloud shape library (Supabase + realtime updates across browsers).
 - Shareable links: shape + label travel in the URL fragment (never sent to
   any server).
 - Word export: map snapshot (via html2canvas), label and WKT in a `.docx`.
   The export libraries load on first use instead of at page load.
 - Location search via OpenStreetMap Nominatim.
+
+## Coordinate convention (antimeridian)
+
+WKT in this app uses the **continuous ("unwrapped") longitude convention**,
+matching the team's drawing tool (the
+[openstreetmap-wkt-playground](https://clydedacruz.github.io/openstreetmap-wkt-playground/)):
+shapes near the antimeridian keep longitudes outside `[-180, 180]` — for
+example Auckland suburbs appear as `−185.3` instead of `174.7°E`. Both
+numbers name the same meridian; only the frame differs.
+
+The rules the app follows:
+
+- **Frame comes from the first vertex** of the ring; the rest follows by
+  continuity. The map view defaults to the Pacific/antimeridian frame, so
+  shapes drawn around New Zealand land on `−185.x` the same way the
+  playground produces them.
+- **What you paste is what gets stored** — the app never rewrites
+  longitudes into `[-180, 180]`. A colleague's `−185`-style WKT plots,
+  edits and re-saves in the same frame.
+- Drawing/plotting keeps the shape in its own world copy and moves the
+  *view* to it; panning across the date line naturally flips the frame for
+  subsequent draws, just like any continuous-coordinate tool.
+
+Converting for other consumers (GeoJSON RFC 7946, plain PostGIS `geometry`
+math) — wrap on export:
+
+```
+lon < −180 → lon + 360        lon > 180 → lon − 360
+```
+
+Historical rows that mixed frames inside one ring (one vertex wrapped, the
+rest unwrapped) still plot correctly, but editing and re-saving them
+unifies the ring to the first vertex's frame. Rows are not migrated
+automatically.
 
 ## Setup
 

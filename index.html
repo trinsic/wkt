@@ -14,7 +14,7 @@
     through a meta tag; also serve the header
     "Content-Security-Policy: frame-ancestors 'none'" when your host allows it.
   -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com 'sha384-z4HSOvwNzvtcbxG6cGxRWhb9gVb49g1ZdUdvR4ahawaB42LeiP0byw2lw9I+CjpG'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https://tile.openstreetmap.org https://tile.openstreetmap.de https://server.arcgisonline.com; connect-src 'self' https://jknraumaovbguwphixle.supabase.co wss://jknraumaovbguwphixle.supabase.co https://nominatim.openstreetmap.org; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com 'sha384-VKxepZaomNKJNup3F2N/9Zi5n5lB+X7KBwQ4zzL133hwN8av+rcUrQIV3FKriZEZ'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https://tile.openstreetmap.org https://tile.openstreetmap.de https://server.arcgisonline.com; connect-src 'self' https://jknraumaovbguwphixle.supabase.co wss://jknraumaovbguwphixle.supabase.co https://nominatim.openstreetmap.org; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <!--
     CDN assets are pinned to exact versions and protected with Subresource
     Integrity (integrity + crossorigin="anonymous"). To upgrade a dependency,
@@ -152,7 +152,7 @@
     <div>
       <label for="wktInput">WKT Text (EPSG:4326)</label>
       <textarea id="wktInput" rows="5" placeholder="POLYGON((...))"></textarea>
-      <p class="hint">WKT is stored as normal longitude/latitude. Antimeridian-crossing shapes are unwrapped only for map display.</p>
+      <p class="hint">WKT keeps the longitude frame it was drawn or pasted in — values may run past ±180 near the antimeridian (−185.3 is the same meridian as 174.7°E). The map display re-continues shapes so they plot correctly.</p>
     </div>
 
     <div class="btn-row">
@@ -261,7 +261,10 @@
     target: 'map',
     layers: [basemapLayer, vectorLayer],
     view: new ol.View({
-      center: ol.proj.fromLonLat([0, 0]),
+      // Default to the Pacific/antimeridian frame so shapes around New
+      // Zealand land on the -185-style longitudes the team's WKT convention
+      // uses (the colleague's playground produces the same values).
+      center: ol.proj.fromLonLat([-180, 0]),
       zoom: 2,
       // Allow the view to move between repeated world copies.
       multiWorld: true
@@ -282,15 +285,12 @@
 
   // -------------------------------------------------------------
   // ANTIMERIDIAN WRAP-AROUND
-  // Standard WKT uses longitudes from -180 to +180. For display,
-  // each line/ring is unwrapped so adjacent points use the nearest
-  // longitude copy (e.g. 179, -179 becomes 179, 181).
+  // Input WKT may use wrapped (-180..180) or unwrapped longitudes.
+  // For display, each line/ring is unwrapped so adjacent points use
+  // the nearest longitude copy (e.g. 179, -179 becomes 179, 181).
+  // The frame implied by the input is preserved when writing back out.
   // -------------------------------------------------------------
   const WORLD_WIDTH = 2 * Math.PI * 6378137;
-
-  function wrapLongitude(lon) {
-    return ((lon + 180) % 360 + 360) % 360 - 180;
-  }
 
   function unwrapLine(line, referenceCenter = null) {
     if (!line.length) return line;
@@ -327,76 +327,56 @@
     ];
   }
 
-  function mapGeometryCoordinates(geometry, operation) {
+  function unwrapGeometry(geometry) {
     const type = geometry.getType();
 
     if (type === 'GeometryCollection') {
-      geometry.getGeometries().forEach(child => mapGeometryCoordinates(child, operation));
+      geometry.getGeometries().forEach(child => unwrapGeometry(child));
       return;
     }
 
     const coordinates = geometry.getCoordinates();
 
-    if (operation === 'unwrap') {
-      switch (type) {
-        case 'LineString':
-          geometry.setCoordinates(unwrapLine(coordinates));
-          break;
-        case 'MultiLineString':
-          geometry.setCoordinates(coordinates.map(line => unwrapLine(line)));
-          break;
-        case 'Polygon':
-          geometry.setCoordinates(unwrapPolygon(coordinates));
-          break;
-        case 'MultiPolygon':
-          geometry.setCoordinates(coordinates.map(polygon => unwrapPolygon(polygon)));
-          break;
-        // Point and MultiPoint need no sequential unwrapping.
-      }
-      return;
-    }
-
-    function normalize(coords) {
-      if (typeof coords[0] === 'number') {
-        return [wrapLongitude(coords[0]), ...coords.slice(1)];
-      }
-      return coords.map(normalize);
-    }
-
-    if (type === 'Point' || type === 'MultiPoint' ||
-        type === 'LineString' || type === 'MultiLineString' ||
-        type === 'Polygon' || type === 'MultiPolygon') {
-      geometry.setCoordinates(normalize(coordinates));
+    switch (type) {
+      case 'LineString':
+        geometry.setCoordinates(unwrapLine(coordinates));
+        break;
+      case 'MultiLineString':
+        geometry.setCoordinates(coordinates.map(line => unwrapLine(line)));
+        break;
+      case 'Polygon':
+        geometry.setCoordinates(unwrapPolygon(coordinates));
+        break;
+      case 'MultiPolygon':
+        geometry.setCoordinates(coordinates.map(polygon => unwrapPolygon(polygon)));
+        break;
+      // Point and MultiPoint need no sequential unwrapping.
     }
   }
 
-  function readWrappedWKT(wkt) {
+  function wktToMapFeature(wkt) {
     const feature = wktFormat.readFeature(wkt, {
       dataProjection: 'EPSG:4326',
       featureProjection: 'EPSG:4326'
     });
 
+    // Unwrap so the shape plots contiguously, then leave it in the world
+    // copy implied by the input: the longitude frame of the WKT is
+    // preserved for display, editing and writing back out.
     const geometry = feature.getGeometry();
-    mapGeometryCoordinates(geometry, 'unwrap');
+    unwrapGeometry(geometry);
     geometry.transform('EPSG:4326', 'EPSG:3857');
-
-    // Keep the geometry in the world copy nearest the current map view.
-    const extent = geometry.getExtent();
-    const geometryCenterX = (extent[0] + extent[2]) / 2;
-    const viewCenter = map.getView().getCenter() || [0, 0];
-    const worldOffset = Math.round((viewCenter[0] - geometryCenterX) / WORLD_WIDTH) * WORLD_WIDTH;
-
-    if (worldOffset) geometry.translate(worldOffset, 0);
     return feature;
   }
 
-  function writeWrappedWKT(feature) {
+  function mapFeatureToWKT(feature) {
     const clone = feature.clone();
     const geometry = clone.getGeometry();
 
     geometry.transform('EPSG:3857', 'EPSG:4326');
-    mapGeometryCoordinates(geometry, 'normalize');
 
+    // Deliberately no normalization: longitudes are written in the frame
+    // the shape is displayed in and may run past ±180 (team convention).
     return wktFormat.writeFeature(clone, {
       dataProjection: 'EPSG:4326',
       featureProjection: 'EPSG:4326'
@@ -406,7 +386,7 @@
   modify.on('modifyend', function () {
     const features = vectorSource.getFeatures();
     if (features.length > 0) {
-      document.getElementById('wktInput').value = writeWrappedWKT(features[0]);
+      document.getElementById('wktInput').value = mapFeatureToWKT(features[0]);
     }
   });
 
@@ -510,7 +490,7 @@
 
   async function saveCurrentShape() {
     const label = document.getElementById('shapeLabel').value.trim();
-    let wkt = document.getElementById('wktInput').value.trim();
+    const wkt = document.getElementById('wktInput').value.trim();
     if (!wkt) {
       alert('Please plot or draw a shape before saving.');
       return;
@@ -540,11 +520,8 @@
       return;
     }
 
-    // Send the shape through the same display path a drawn shape takes, so
-    // stored longitudes always land back inside [-180, 180] even when the
-    // text was pasted with unwrapped (e.g. -185) coordinates.
-    wkt = writeWrappedWKT(readWrappedWKT(wkt));
-    document.getElementById('wktInput').value = wkt;
+    // Stored verbatim: the longitude frame of the input is part of the
+    // team's WKT convention (see README, "Coordinate convention").
 
     const saveBtn = document.getElementById('saveBtn');
     saveBtn.disabled = true;
@@ -786,7 +763,7 @@
     });
 
     drawInteraction.on('drawend', function (event) {
-      document.getElementById('wktInput').value = writeWrappedWKT(event.feature);
+      document.getElementById('wktInput').value = mapFeatureToWKT(event.feature);
       map.removeInteraction(drawInteraction);
       drawInteraction = null;
       drawBtn.textContent = '✏️ Draw Polygon';
@@ -805,13 +782,8 @@
 
     try {
       vectorSource.clear();
-      const feature = readWrappedWKT(wkt);
+      const feature = wktToMapFeature(wkt);
       vectorSource.addFeature(feature);
-
-      // Keep the text in sync with what is displayed: wraps longitudes back
-      // into [-180, 180] for input pasted with unwrapped coordinates, so a
-      // subsequent save stores the same shape the map is showing.
-      document.getElementById('wktInput').value = writeWrappedWKT(feature);
 
       map.getView().fit(feature.getGeometry().getExtent(), {
         padding: [50, 50, 50, 50],
