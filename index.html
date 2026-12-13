@@ -14,7 +14,7 @@
     through a meta tag; also serve the header
     "Content-Security-Policy: frame-ancestors 'none'" when your host allows it.
   -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com 'sha384-im/KmNZ4p8e5pwWGN/sYDrhgIcechlVpjohaySl57WYZPRkKJxUm+70ouPc8/mDA'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https://tile.openstreetmap.org https://tile.openstreetmap.de https://server.arcgisonline.com; connect-src 'self' https://jknraumaovbguwphixle.supabase.co wss://jknraumaovbguwphixle.supabase.co https://photon.komoot.io; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com 'sha384-/aKF067Tq9a2p4KbCB6IpLEuBiaBrO60OYjODvkYPgVnWJey794V+qbu7rjRCtgQ'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https://tile.openstreetmap.org https://tile.openstreetmap.de https://server.arcgisonline.com; connect-src 'self' https://jknraumaovbguwphixle.supabase.co wss://jknraumaovbguwphixle.supabase.co https://photon.komoot.io; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <!--
     CDN assets are pinned to exact versions and protected with Subresource
     Integrity (integrity + crossorigin="anonymous"). To upgrade a dependency,
@@ -67,12 +67,9 @@
     .btn-new { background: #64748b; width: auto; padding: 0 12px; white-space: nowrap; }
     .saved-card { background: white; border: 1px solid #cbd5e1; padding: 10px; border-radius: 4px; }
     .saved-card.active-card { border-color: #6366f1; background: #f0f3ff; }
-    .saved-wkt {
-      font-family: monospace; font-size: 11px; color: #64748b;
-      text-overflow: ellipsis; overflow: hidden; white-space: nowrap; margin: 4px 0 8px;
-    }
     .saved-meta { font-size: 11px; color: #64748b; margin: 2px 0 4px; }
     .card-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .card-actions button { white-space: nowrap; }
     .btn-history { background: #64748b; }
     .shape-history {
       border-top: 1px dashed #cbd5e1; margin-top: 8px; padding-top: 8px;
@@ -643,16 +640,12 @@
         meta.appendChild(line);
       });
 
-      const wkt = document.createElement('div');
-      wkt.className = 'saved-wkt';
-      wkt.textContent = item.wkt || '';
-
       const actions = document.createElement('div');
       actions.className = 'card-actions';
 
       const loadButton = document.createElement('button');
       loadButton.className = 'btn-sm btn-load';
-      loadButton.textContent = 'Load & Edit';
+      loadButton.textContent = 'Edit';
       loadButton.addEventListener('click', () => loadShape(item.id));
 
       const deleteButton = document.createElement('button');
@@ -662,11 +655,11 @@
 
       const historyButton = document.createElement('button');
       historyButton.className = 'btn-sm btn-history';
-      historyButton.textContent = '🕘 History';
+      historyButton.textContent = 'History';
       historyButton.addEventListener('click', () => toggleShapeHistory(item, card));
 
       actions.append(loadButton, deleteButton, historyButton);
-      card.append(title, meta, wkt, actions);
+      card.append(title, meta, actions);
       list.appendChild(card);
     });
   }
