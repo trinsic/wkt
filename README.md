@@ -21,8 +21,12 @@ Supabase for auth + storage.
 - Location search with an as-you-type autocomplete dropdown (Photon,
   komoot's OSM-based geocoder — keyless, keyboard-navigable, biased toward
   the part of the map you're looking at).
-- Shape attribution: every card shows who created a shape and when it was
-  last edited, rendered in New Zealand civil time (NZST/NZDT-aware).
+- Shape attribution and history: every card shows who created a shape and
+  who last edited it, when — rendered in New Zealand civil time
+  (NZST/NZDT-aware). A per-shape History dropdown lists every past version
+  and can restore any of them; restores are recorded as ordinary edits.
+  Revision entries are written only by server triggers and are read-only
+  through the API; deleting a shape deletes its history.
 
 ## Coordinate convention (antimeridian)
 

@@ -14,7 +14,7 @@
     through a meta tag; also serve the header
     "Content-Security-Policy: frame-ancestors 'none'" when your host allows it.
   -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com 'sha384-8w+oAQK5YpYfxdhGS7tZH2GCy08jc3suBNXMe+m3ILVUIU5CIUbJ4gNMv7wEnaNJ'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https://tile.openstreetmap.org https://tile.openstreetmap.de https://server.arcgisonline.com; connect-src 'self' https://jknraumaovbguwphixle.supabase.co wss://jknraumaovbguwphixle.supabase.co https://photon.komoot.io; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com 'sha384-im/KmNZ4p8e5pwWGN/sYDrhgIcechlVpjohaySl57WYZPRkKJxUm+70ouPc8/mDA'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https://tile.openstreetmap.org https://tile.openstreetmap.de https://server.arcgisonline.com; connect-src 'self' https://jknraumaovbguwphixle.supabase.co wss://jknraumaovbguwphixle.supabase.co https://photon.komoot.io; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <!--
     CDN assets are pinned to exact versions and protected with Subresource
     Integrity (integrity + crossorigin="anonymous"). To upgrade a dependency,
@@ -72,7 +72,18 @@
       text-overflow: ellipsis; overflow: hidden; white-space: nowrap; margin: 4px 0 8px;
     }
     .saved-meta { font-size: 11px; color: #64748b; margin: 2px 0 4px; }
-    .card-actions { display: flex; gap: 6px; }
+    .card-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .btn-history { background: #64748b; }
+    .shape-history {
+      border-top: 1px dashed #cbd5e1; margin-top: 8px; padding-top: 8px;
+      display: flex; flex-direction: column; gap: 8px;
+      font-size: 11px; color: #334155;
+    }
+    .history-row { border-bottom: 1px solid #f1f5f9; padding-bottom: 6px; }
+    .history-row:last-child { border-bottom: 0; padding-bottom: 0; }
+    .history-when { font-weight: bold; color: #475569; }
+    .history-label { color: #64748b; margin: 2px 0 4px; }
+    .shape-history .btn-sm { width: auto; padding: 3px 8px; }
     .btn-sm { padding: 4px 8px; font-size: 12px; }
     .btn-del { background: #ef4444; }
     .btn-load { background: #3b82f6; }
@@ -619,8 +630,18 @@
 
       const meta = document.createElement('div');
       meta.className = 'saved-meta';
-      meta.textContent = 'by ' + (item.created_by_email || 'unknown user') +
-        (item.updated_at ? ' · last edited ' + formatNZTime(item.updated_at) : '');
+      const metaLines = [
+        'by ' + (item.created_by_email || 'unknown user'),
+        item.updated_at
+          ? 'last edited ' + formatNZTime(item.updated_at) +
+            (item.last_edited_by_email ? ' by ' + item.last_edited_by_email : '')
+          : null
+      ].filter(Boolean);
+      metaLines.forEach(text => {
+        const line = document.createElement('div');
+        line.textContent = text;
+        meta.appendChild(line);
+      });
 
       const wkt = document.createElement('div');
       wkt.className = 'saved-wkt';
@@ -639,7 +660,12 @@
       deleteButton.textContent = 'Delete';
       deleteButton.addEventListener('click', () => deleteShape(item.id));
 
-      actions.append(loadButton, deleteButton);
+      const historyButton = document.createElement('button');
+      historyButton.className = 'btn-sm btn-history';
+      historyButton.textContent = '🕘 History';
+      historyButton.addEventListener('click', () => toggleShapeHistory(item, card));
+
+      actions.append(loadButton, deleteButton, historyButton);
       card.append(title, meta, wkt, actions);
       list.appendChild(card);
     });
@@ -672,6 +698,101 @@
       drawBtn.classList.remove('active');
     }
     renderSavedList();
+  }
+
+  // -------------------------------------------------------------
+  // SHAPE HISTORY
+  // -------------------------------------------------------------
+  // Revision entries live in shape_edits, written only by server triggers.
+  // The newest entry always mirrors the current state; older ones can be
+  // restored. Restoring is itself an ordinary edit, so it appears in the
+  // history too and can be undone by recovering the entry above it.
+  function toggleShapeHistory(item, card) {
+    const existing = card.querySelector('.shape-history');
+    if (existing) {
+      existing.remove();
+      return;
+    }
+    const panel = document.createElement('div');
+    panel.className = 'shape-history';
+    panel.textContent = 'Loading history…';
+    card.appendChild(panel);
+    loadShapeHistory(item, panel);
+  }
+
+  async function loadShapeHistory(item, panel) {
+    const { data, error } = await supabaseClient
+      .from('shape_edits')
+      .select('id, edited_by_email, edited_at, label, wkt')
+      .eq('shape_id', item.id)
+      .order('edited_at', { ascending: false });
+
+    if (error) {
+      panel.textContent = 'History unavailable: ' + error.message;
+      return;
+    }
+    panel.replaceChildren();
+    if (!data || data.length === 0) {
+      panel.textContent = 'No history recorded for this shape.';
+      return;
+    }
+
+    data.forEach((entry, index) => {
+      const row = document.createElement('div');
+      row.className = 'history-row';
+
+      const when = document.createElement('div');
+      when.className = 'history-when';
+      when.textContent = formatNZTime(entry.edited_at) + ' — ' +
+        (entry.edited_by_email || 'unknown user');
+
+      const labelLine = document.createElement('div');
+      labelLine.className = 'history-label';
+      labelLine.textContent = entry.label || 'Untitled Shape';
+
+      const restoreButton = document.createElement('button');
+      restoreButton.className = 'btn-sm btn-history';
+      if (index === 0) {
+        restoreButton.textContent = 'Current';
+        restoreButton.disabled = true;
+      } else {
+        restoreButton.textContent = 'Recover';
+        restoreButton.addEventListener('click', () => restoreShapeVersion(item, entry));
+      }
+
+      row.append(when, labelLine, restoreButton);
+      panel.appendChild(row);
+    });
+  }
+
+  async function restoreShapeVersion(item, entry) {
+    if (!confirm('Restore "' + (entry.label || 'Untitled Shape') +
+      '" to the version from ' + formatNZTime(entry.edited_at) +
+      '? The current version stays in history.')) {
+      return;
+    }
+
+    const result = await supabaseClient.from('shapes')
+      .update({ label: entry.label, wkt: entry.wkt })
+      .eq('id', item.id)
+      .select('id');
+
+    if (result.error) {
+      alert('Restore failed: ' + result.error.message);
+      return;
+    }
+    if (!result.data || result.data.length === 0) {
+      alert('Restore failed: that shape no longer exists or is not visible to your account.');
+      await fetchCloudShapes();
+      return;
+    }
+
+    if (String(activeEditingId) === String(item.id)) {
+      document.getElementById('wktInput').value = entry.wkt;
+      document.getElementById('shapeLabel').value = entry.label || '';
+      plotWKTFromInput();
+    }
+    await fetchCloudShapes();
   }
 
   // -------------------------------------------------------------

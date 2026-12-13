@@ -22,20 +22,54 @@ create table if not exists public.shapes (
 );
 
 -- ---------------------------------------------------------------------------
--- 2. Attribution columns: who created a shape, and when it was last edited.
---    Times are stored in UTC; the app renders them in New Zealand civil time
---    (Pacific/Auckland handles the NZST/NZDT switch automatically).
+-- 2. Attribution + revision history: who created a shape, who edited it last
+--    and every past version (recoverable in the app). Times are stored in
+--    UTC; the app renders them in New Zealand civil time (Pacific/Auckland
+--    handles the NZST/NZDT switch automatically).
 -- ---------------------------------------------------------------------------
 alter table public.shapes add column if not exists created_by uuid default auth.uid();
 alter table public.shapes add column if not exists created_by_email text;
 alter table public.shapes add column if not exists updated_at timestamptz;
+alter table public.shapes add column if not exists last_edited_by uuid;
+alter table public.shapes add column if not exists last_edited_by_email text;
 
 -- Backfill: rows created before attribution existed get their creation time
 -- as the last-edit time; their creator is unknown.
 update public.shapes set updated_at = created_at where updated_at is null;
 
--- Stamp the creator server-side (cannot be spoofed by the client) and set
--- updated_at on insert. Updates keep the original creator untouched.
+-- Append-only revision log. Clients may SELECT it when signed in, but there
+-- is deliberately no client write policy: entries are only created by the
+-- trigger below, so history cannot be tampered with through the API.
+-- Deleting a shape cascades to its history.
+create table if not exists public.shape_edits (
+  id              uuid primary key default gen_random_uuid(),
+  shape_id        uuid not null references public.shapes(id) on delete cascade,
+  edited_by       uuid,
+  edited_by_email text,
+  edited_at       timestamptz not null default now(),
+  label           text not null,
+  wkt             text not null
+);
+
+alter table public.shape_edits enable row level security;
+drop policy if exists "authenticated read history" on public.shape_edits;
+create policy "authenticated read history"
+  on public.shape_edits
+  for select
+  to authenticated
+  using (true);
+
+-- Helper shared by the triggers: resolve the acting user's email.
+create or replace function public.current_editor_email()
+returns text
+language sql
+security definer
+set search_path = public
+as $$
+  select u.email from auth.users u where u.id = auth.uid();
+$$;
+
+-- BEFORE INSERT: stamp creator + initial editor.
 create or replace function public.shapes_set_creator()
 returns trigger
 language plpgsql
@@ -44,11 +78,9 @@ set search_path = public
 as $$
 begin
   new.created_by = coalesce(new.created_by, auth.uid());
-  if new.created_by_email is null then
-    select u.email into new.created_by_email
-    from auth.users u
-    where u.id = new.created_by;
-  end if;
+  new.created_by_email = coalesce(new.created_by_email, public.current_editor_email());
+  new.last_edited_by = new.created_by;
+  new.last_edited_by_email = new.created_by_email;
   new.updated_at = now();
   return new;
 end $$;
@@ -58,19 +90,50 @@ create trigger shapes_set_creator
   before insert on public.shapes
   for each row execute function public.shapes_set_creator();
 
-create or replace function public.shapes_touch_updated_at()
+-- BEFORE UPDATE: stamp who edited and when; the original creator is kept.
+create or replace function public.shapes_stamp_editor()
 returns trigger
 language plpgsql
+security definer
+set search_path = public
 as $$
 begin
+  new.last_edited_by = auth.uid();
+  new.last_edited_by_email = public.current_editor_email();
   new.updated_at = now();
   return new;
 end $$;
 
 drop trigger if exists shapes_touch_updated_at on public.shapes;
-create trigger shapes_touch_updated_at
+drop trigger if exists shapes_stamp_editor on public.shapes;
+create trigger shapes_stamp_editor
   before update on public.shapes
-  for each row execute function public.shapes_touch_updated_at();
+  for each row execute function public.shapes_stamp_editor();
+
+-- AFTER INSERT/UPDATE: append the new state to the revision log.
+create or replace function public.shapes_log_edit()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.shape_edits (shape_id, edited_by, edited_by_email, label, wkt)
+  values (new.id, auth.uid(), public.current_editor_email(), new.label, new.wkt);
+  return null;
+end $$;
+
+drop trigger if exists shapes_log_edit on public.shapes;
+create trigger shapes_log_edit
+  after insert or update on public.shapes
+  for each row execute function public.shapes_log_edit();
+
+-- Give every pre-existing shape a baseline history entry (its state as of
+-- this migration). Idempotent: rows that already have history are skipped.
+insert into public.shape_edits (shape_id, edited_by, edited_by_email, edited_at, label, wkt)
+select s.id, s.created_by, s.created_by_email, coalesce(s.updated_at, s.created_at), s.label, s.wkt
+from public.shapes s
+where not exists (select 1 from public.shape_edits e where e.shape_id = s.id);
 
 -- ---------------------------------------------------------------------------
 -- 3. Turn Row Level Security ON
