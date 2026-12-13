@@ -14,7 +14,7 @@
     through a meta tag; also serve the header
     "Content-Security-Policy: frame-ancestors 'none'" when your host allows it.
   -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com 'sha384-6wOi88ImKSRXgZBY62VjTGwwl4NC004GnphOzuGRsypB/6NAZXBzRVUVal4VWdyP'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https://tile.openstreetmap.org https://tile.openstreetmap.de https://server.arcgisonline.com; connect-src 'self' https://jknraumaovbguwphixle.supabase.co wss://jknraumaovbguwphixle.supabase.co https://photon.komoot.io; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com 'sha384-8w+oAQK5YpYfxdhGS7tZH2GCy08jc3suBNXMe+m3ILVUIU5CIUbJ4gNMv7wEnaNJ'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https://tile.openstreetmap.org https://tile.openstreetmap.de https://server.arcgisonline.com; connect-src 'self' https://jknraumaovbguwphixle.supabase.co wss://jknraumaovbguwphixle.supabase.co https://photon.komoot.io; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <!--
     CDN assets are pinned to exact versions and protected with Subresource
     Integrity (integrity + crossorigin="anonymous"). To upgrade a dependency,
@@ -71,6 +71,7 @@
       font-family: monospace; font-size: 11px; color: #64748b;
       text-overflow: ellipsis; overflow: hidden; white-space: nowrap; margin: 4px 0 8px;
     }
+    .saved-meta { font-size: 11px; color: #64748b; margin: 2px 0 4px; }
     .card-actions { display: flex; gap: 6px; }
     .btn-sm { padding: 4px 8px; font-size: 12px; }
     .btn-del { background: #ef4444; }
@@ -581,6 +582,20 @@
     await fetchCloudShapes();
   }
 
+  // Render a timestamp in New Zealand civil time. The Pacific/Auckland zone
+  // handles the NZST/NZDT daylight-saving switch automatically.
+  function formatNZTime(iso) {
+    try {
+      return new Date(iso).toLocaleString('en-NZ', {
+        timeZone: 'Pacific/Auckland',
+        day: 'numeric', month: 'short', year: 'numeric',
+        hour: 'numeric', minute: '2-digit', hour12: true
+      });
+    } catch (_error) {
+      return iso;
+    }
+  }
+
   function renderSavedList() {
     const list = document.getElementById('savedList');
     list.replaceChildren();
@@ -602,6 +617,11 @@
       title.style.cssText = 'font-weight:bold; font-size:13px;';
       title.textContent = (item.label || 'Untitled Shape') + (isActive ? ' (Editing)' : '');
 
+      const meta = document.createElement('div');
+      meta.className = 'saved-meta';
+      meta.textContent = 'by ' + (item.created_by_email || 'unknown user') +
+        (item.updated_at ? ' · last edited ' + formatNZTime(item.updated_at) : '');
+
       const wkt = document.createElement('div');
       wkt.className = 'saved-wkt';
       wkt.textContent = item.wkt || '';
@@ -620,7 +640,7 @@
       deleteButton.addEventListener('click', () => deleteShape(item.id));
 
       actions.append(loadButton, deleteButton);
-      card.append(title, wkt, actions);
+      card.append(title, meta, wkt, actions);
       list.appendChild(card);
     });
   }

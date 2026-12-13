@@ -21,6 +21,8 @@ Supabase for auth + storage.
 - Location search with an as-you-type autocomplete dropdown (Photon,
   komoot's OSM-based geocoder — keyless, keyboard-navigable, biased toward
   the part of the map you're looking at).
+- Shape attribution: every card shows who created a shape and when it was
+  last edited, rendered in New Zealand civil time (NZST/NZDT-aware).
 
 ## Coordinate convention (antimeridian)
 
@@ -117,6 +119,9 @@ Trust-model note: by design, **every signed-in user can edit or delete every
 shape** (last write wins). That is appropriate for a small invited team; if
 you need per-user ownership instead, add a `user_id uuid default auth.uid()`
 column and change the policy's `using (true)` to `using (user_id = auth.uid())`.
+Shape attribution therefore also shows each member's account email to other
+members — fine for an invited team; keep that in mind when choosing
+account addresses.
 
 ## Base map tiles & usage policy
 
