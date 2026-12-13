@@ -18,7 +18,9 @@ Supabase for auth + storage.
   any server).
 - Word export: map snapshot (via html2canvas), label and WKT in a `.docx`.
   The export libraries load on first use instead of at page load.
-- Location search via OpenStreetMap Nominatim.
+- Location search with an as-you-type autocomplete dropdown (Photon,
+  komoot's OSM-based geocoder — keyless, keyboard-navigable, biased toward
+  the part of the map you're looking at).
 
 ## Coordinate convention (antimeridian)
 
@@ -196,9 +198,12 @@ native `a[download]` + object URL mechanism (no FileSaver dependency).
   antimeridian handling does not round-trip it safely. Supported: Point,
   MultiPoint, LineString, MultiLineString, Polygon, MultiPolygon (≤ 100,000
   characters of WKT).
-- Nominatim search is throttled to one request in flight with ~1 s spacing;
-  the public geocoder rate-limits aggressively (HTTP 429/629/403) and heavy
-  use should move to a self-hosted geocoder per its usage policy.
+- Address autocomplete uses the public Photon instance
+  (`photon.komoot.io`): requests are debounced (300 ms), need 3+ characters,
+  and a newer keystroke aborts the in-flight one. Heavy use should
+  self-host Photon per its fair-use guidance. The public Nominatim instance
+  is deliberately not used — its usage policy forbids autocomplete-style
+  querying.
 - No automated tests; manual verification is listed inside
   `rls-policies.sql` and the browser console is the smoke test.
 

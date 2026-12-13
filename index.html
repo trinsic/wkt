@@ -14,7 +14,7 @@
     through a meta tag; also serve the header
     "Content-Security-Policy: frame-ancestors 'none'" when your host allows it.
   -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com 'sha384-AP0IXjGD1zXgCBSzuE8t9SdLECozDnDG3GH04cozIBL+NhySfoz+BCQLQDRLS158'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https://tile.openstreetmap.org https://tile.openstreetmap.de https://server.arcgisonline.com; connect-src 'self' https://jknraumaovbguwphixle.supabase.co wss://jknraumaovbguwphixle.supabase.co https://nominatim.openstreetmap.org; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com 'sha384-p1Ces91l32tywe5i+YvHoo1aLanarQP/lOeUVHVDERfg7gA/UAIYg3b6o/pOcUuA'; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https://tile.openstreetmap.org https://tile.openstreetmap.de https://server.arcgisonline.com; connect-src 'self' https://jknraumaovbguwphixle.supabase.co wss://jknraumaovbguwphixle.supabase.co https://photon.komoot.io; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <!--
     CDN assets are pinned to exact versions and protected with Subresource
     Integrity (integrity + crossorigin="anonymous"). To upgrade a dependency,
@@ -78,6 +78,18 @@
     .search-box { display: flex; gap: 6px; }
     .search-box input { margin-top: 0; }
     .search-box button { width: auto; margin-top: 0; padding: 0 12px; background: #0284c7; }
+    .search-wrap { position: relative; }
+    .search-results {
+      position: absolute; top: calc(100% + 4px); left: 0; right: 0;
+      background: white; border: 1px solid #cbd5e1; border-radius: 4px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15); z-index: 30;
+      max-height: 240px; overflow-y: auto; display: none;
+    }
+    .search-result { padding: 7px 10px; cursor: pointer; }
+    .search-result:hover, .search-result.active { background: #eff6ff; }
+    .search-result .primary { font-size: 13px; font-weight: bold; color: #0f172a; }
+    .search-result .secondary { font-size: 11px; color: #64748b; margin-top: 1px; }
+    .search-status { padding: 7px 10px; font-size: 11px; color: #64748b; }
     .login-overlay {
       position: fixed; inset: 0; width: 100vw; height: 100vh;
       background: rgba(15, 23, 42, 0.95); z-index: 1000;
@@ -133,12 +145,14 @@
       for reliable basemaps.
     </p>
 
-    <div>
+    <div class="search-wrap">
       <label for="searchInput">Search Location</label>
       <div class="search-box">
-        <input type="text" id="searchInput" placeholder="City, street, landmark..." />
+        <input type="text" id="searchInput" placeholder="City, street, landmark..."
+          autocomplete="off" spellcheck="false" />
         <button id="searchBtn" aria-label="Search location" title="Search location">🔍</button>
       </div>
+      <div id="searchResults" class="search-results" role="listbox" aria-label="Location suggestions"></div>
     </div>
 
     <div>
@@ -678,55 +692,173 @@
   }
 
   // -------------------------------------------------------------
-  // LOCATION SEARCH
+  // LOCATION SEARCH (Photon autocomplete)
   // -------------------------------------------------------------
-  let searchInFlight = false;
-  let lastSearchStartedAt = 0;
+  // The public Nominatim instance forbids autocomplete-style querying in its
+  // usage policy, so as-you-type suggestions use Photon (komoot's OSM-based
+  // geocoder) instead. Typing is debounced (300 ms), needs 3+ characters,
+  // and a newer keystroke aborts the in-flight request.
+  const SEARCH_DEBOUNCE_MS = 300;
+  const SEARCH_MIN_CHARS = 3;
+  let searchDebounceTimer = null;
+  let searchAbortController = null;
+  let searchSuggestions = [];
+  let searchActiveIndex = -1;
 
-  async function searchAddress() {
-    if (searchInFlight) return;
+  function hideSearchResults() {
+    const box = document.getElementById('searchResults');
+    box.style.display = 'none';
+    box.replaceChildren();
+    searchSuggestions = [];
+    searchActiveIndex = -1;
+    document.getElementById('searchInput').removeAttribute('aria-activedescendant');
+  }
+
+  function renderSearchResults() {
+    const box = document.getElementById('searchResults');
+    const input = document.getElementById('searchInput');
+    box.replaceChildren();
+
+    searchSuggestions.forEach((item, index) => {
+      const row = document.createElement('div');
+      row.className = 'search-result' + (index === searchActiveIndex ? ' active' : '');
+      row.setAttribute('role', 'option');
+      row.setAttribute('id', 'search-option-' + index);
+
+      const primary = document.createElement('div');
+      primary.className = 'primary';
+      primary.textContent = item.primary;
+
+      const secondary = document.createElement('div');
+      secondary.className = 'secondary';
+      secondary.textContent = item.secondary;
+
+      row.append(primary, secondary);
+      row.addEventListener('click', () => chooseSearchResult(index));
+      box.appendChild(row);
+    });
+
+    box.style.display = searchSuggestions.length ? 'block' : 'none';
+    if (searchActiveIndex >= 0) {
+      input.setAttribute('aria-activedescendant', 'search-option-' + searchActiveIndex);
+    } else {
+      input.removeAttribute('aria-activedescendant');
+    }
+  }
+
+  async function fetchSearchSuggestions() {
     const query = document.getElementById('searchInput').value.trim();
-    if (!query) return;
-
-    // Gentle client-side spacing for the shared Nominatim service; retrying
-    // a moment later feels smoother than silently dropping the request.
-    if (Date.now() - lastSearchStartedAt < 1000) {
-      setTimeout(searchAddress, 1200);
+    if (query.length < SEARCH_MIN_CHARS) {
+      hideSearchResults();
       return;
     }
-    lastSearchStartedAt = Date.now();
-    searchInFlight = true;
+
+    if (searchAbortController) searchAbortController.abort();
+    searchAbortController = new AbortController();
+
+    // Bias results toward the part of the world currently on screen.
+    const center = ol.proj.toLonLat(map.getView().getCenter() || [0, 0]);
+    const biasLon = ((center[0] + 180) % 360 + 360) % 360 - 180;
+
     try {
       const response = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(query)}`,
-        { headers: { 'Accept': 'application/json' } }
+        `https://photon.komoot.io/api/?limit=6&lang=en&lon=${biasLon.toFixed(5)}&lat=${center[1].toFixed(5)}&q=${encodeURIComponent(query)}`,
+        { signal: searchAbortController.signal, headers: { 'Accept': 'application/json' } }
       );
-      if (!response.ok) {
-        throw new Error(`Search returned HTTP ${response.status} (geocoder rate limit or block; try again shortly)`);
-      }
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
-      const results = await response.json();
-      if (!results.length) {
-        alert('Location not found.');
-        return;
-      }
+      const data = await response.json();
+      searchSuggestions = (data.features || []).map(feature => {
+        const p = feature.properties || {};
+        const primary = p.name ||
+          [p.street, p.housenumber].filter(Boolean).join(' ') ||
+          'Unnamed place';
+        const secondary = [p.city, p.state, p.country].filter(Boolean).join(', ');
+        return {
+          primary,
+          secondary,
+          coordinates: feature.geometry ? feature.geometry.coordinates : null,
+          extent: p.extent || null
+        };
+      });
+      searchActiveIndex = searchSuggestions.length ? 0 : -1;
+      renderSearchResults();
+    } catch (error) {
+      if (error.name === 'AbortError') return;
+      console.error('Location search failed:', error);
+      const box = document.getElementById('searchResults');
+      const status = document.createElement('div');
+      status.className = 'search-status';
+      status.textContent = 'Location search failed (' + error.message + ').';
+      box.replaceChildren(status);
+      box.style.display = 'block';
+      searchSuggestions = [];
+      searchActiveIndex = -1;
+    }
+  }
 
-      const lon = parseFloat(results[0].lon);
-      const lat = parseFloat(results[0].lat);
-      const currentCenter = map.getView().getCenter() || [0, 0];
-      const x = ol.proj.fromLonLat([lon, lat])[0];
+  function chooseSearchResult(index) {
+    const item = searchSuggestions[index];
+    if (!item) return;
+    hideSearchResults();
+    const view = map.getView();
+    const currentCenter = view.getCenter() || [0, 0];
+
+    if (item.extent && item.extent.length === 4) {
+      // Photon extent = [minLon, maxLat, maxLon, minLat]. Fit to the result's
+      // bounding box, in the world copy nearest the current view.
+      const [minLon, maxLat, maxLon, minLat] = item.extent;
+      const sw = ol.proj.fromLonLat([minLon, minLat]);
+      const ne = ol.proj.fromLonLat([maxLon, maxLat]);
+      const x1 = Math.min(sw[0], ne[0]);
+      const x2 = Math.max(sw[0], ne[0]);
+      const worldShift = Math.round((currentCenter[0] - (x1 + x2) / 2) / WORLD_WIDTH) * WORLD_WIDTH;
+      view.fit([x1 + worldShift, sw[1], x2 + worldShift, ne[1]], {
+        padding: [50, 50, 50, 50], maxZoom: 16, duration: 400
+      });
+    } else if (item.coordinates) {
+      const x = ol.proj.fromLonLat(item.coordinates)[0];
       const nearestX = x + Math.round((currentCenter[0] - x) / WORLD_WIDTH) * WORLD_WIDTH;
-
-      map.getView().animate({
-        center: [nearestX, ol.proj.fromLonLat([0, lat])[1]],
+      view.animate({
+        center: [nearestX, ol.proj.fromLonLat([0, item.coordinates[1]])[1]],
         zoom: 14,
         duration: 800
       });
-    } catch (error) {
-      console.error('Location search failed:', error);
-      alert('Location search failed: ' + error.message);
-    } finally {
-      searchInFlight = false;
+    }
+  }
+
+  function scheduleSearchSuggestions() {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = setTimeout(fetchSearchSuggestions, SEARCH_DEBOUNCE_MS);
+  }
+
+  function runSearchNow() {
+    clearTimeout(searchDebounceTimer);
+    fetchSearchSuggestions();
+  }
+
+  function onSearchKeydown(event) {
+    if (!searchSuggestions.length) {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        runSearchNow();
+      }
+      return;
+    }
+
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      searchActiveIndex = (searchActiveIndex + 1) % searchSuggestions.length;
+      renderSearchResults();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      searchActiveIndex = (searchActiveIndex - 1 + searchSuggestions.length) % searchSuggestions.length;
+      renderSearchResults();
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      chooseSearchResult(searchActiveIndex >= 0 ? searchActiveIndex : 0);
+    } else if (event.key === 'Escape') {
+      hideSearchResults();
     }
   }
 
@@ -957,10 +1089,12 @@
     if (event.key === 'Enter') handleLogin();
   });
   document.getElementById('logoutBtn').addEventListener('click', handleLogout);
-  document.getElementById('searchInput').addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') searchAddress();
+  document.getElementById('searchInput').addEventListener('input', scheduleSearchSuggestions);
+  document.getElementById('searchInput').addEventListener('keydown', onSearchKeydown);
+  document.getElementById('searchBtn').addEventListener('click', runSearchNow);
+  document.addEventListener('click', (event) => {
+    if (!event.target.closest('.search-wrap')) hideSearchResults();
   });
-  document.getElementById('searchBtn').addEventListener('click', searchAddress);
   document.getElementById('newShapeBtn').addEventListener('click', clearActiveSelection);
   document.getElementById('plotBtn').addEventListener('click', plotWKTFromInput);
   document.getElementById('drawBtn').addEventListener('click', toggleDraw);

@@ -29,7 +29,23 @@ create table if not exists public.shapes (
 alter table public.shapes enable row level security;
 
 -- ---------------------------------------------------------------------------
--- 3. Policy: every operation requires an authenticated (signed-in) user
+-- 3. Wipe every pre-existing policy on shapes first.
+--    A leftover permissive policy (e.g. an earlier "read for all") would keep
+--    working on top of RLS and silently defeat this whole file.
+-- ---------------------------------------------------------------------------
+do $$
+declare pol record;
+begin
+  for pol in
+    select policyname from pg_policies
+    where schemaname = 'public' and tablename = 'shapes'
+  loop
+    execute format('drop policy if exists %I on public.shapes', pol.policyname);
+  end loop;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- 4. Policy: every operation requires an authenticated (signed-in) user
 -- ---------------------------------------------------------------------------
 drop policy if exists "authenticated full access" on public.shapes;
 create policy "authenticated full access"
@@ -40,7 +56,7 @@ create policy "authenticated full access"
   with check (true);
 
 -- ---------------------------------------------------------------------------
--- 4. Realtime
+-- 5. Realtime
 --    postgres_changes broadcasts respect RLS, so signed-in subscribers keep
 --    receiving changes and anonymous listeners now receive nothing. The
 --    table must be in the supabase_realtime publication.
@@ -58,7 +74,7 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
--- 5. Verify
+-- 6. Verify
 -- ---------------------------------------------------------------------------
 -- In the SQL editor:
 --   select * from pg_policies where tablename = 'shapes';
